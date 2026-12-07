@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.env*
+!.env.example
+*.log
+android/.gradle/
+android/local.properties
+android/**/build/
+android/.idea/
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+java-21-openjdk-21.0.13.1.2/
