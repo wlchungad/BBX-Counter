@@ -48,10 +48,10 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      
+
       - name: Name APK with app version
         run: |
-          VERSION_NAME=$(awk -F '"' '/^[[:space:]]*versionName[[:space:]]/ { print $2; exit }' android/app/build.gradle)
+          VERSION_NAME=$(node -p "require('./package.json').version")
           test -n "$VERSION_NAME"
           APK_DIR=android/app/build/outputs/apk/release
           cp "$APK_DIR/app-release.apk" "$APK_DIR/bbx-counter-${VERSION_NAME}.apk"
