@@ -54,7 +54,13 @@ jobs:
           VERSION_NAME=$(node -p "require('./package.json').version")
           test -n "$VERSION_NAME"
           APK_DIR=android/app/build/outputs/apk/release
-          cp "$APK_DIR/app-release.apk" "$APK_DIR/bbx-counter-${VERSION_NAME}.apk"
+          APK_SOURCE=$(find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' ! -name 'bbx-counter-*.apk' -print -quit)
+          if [ -z "$APK_SOURCE" ]; then
+            echo "No APK found in $APK_DIR"
+            find android/app/build/outputs -type f -print
+            exit 1
+          fi
+          cp "$APK_SOURCE" "$APK_DIR/bbx-counter-${VERSION_NAME}.apk"
 
       - uses: actions/upload-artifact@v7
         with:
