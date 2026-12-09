@@ -112,6 +112,7 @@ The Android application can record battles offline without a font download.
 The project includes the generated `android` folder.
 The application supports Android 7.0, API 24, and later versions.
 It targets API 36.
+The Android layout keeps controls clear of the status bar, navigation bar and display cutouts.
 
 ### Requirements
 
@@ -150,7 +151,7 @@ It targets API 36.
 8. Select the connected phone or an emulator.
 9. Click **Run**.
 
-After a web application change, run `npm run android:sync` again.
+After a change to the web application or Capacitor configuration, run `npm run android:sync` again.
 The `local.properties` file contains the SDK path for your computer.
 Do not share this file.
 

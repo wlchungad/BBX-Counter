@@ -5,7 +5,10 @@ const config: CapacitorConfig = {
   appName: 'BBX Counter',
   webDir: 'dist',
   android: { allowMixedContent: false },
-  plugins: { CapacitorHttp: { enabled: true } },
+  plugins: {
+    CapacitorHttp: { enabled: true },
+    SystemBars: { insetsHandling: 'css', initialViewportFitValueHint: 'cover' },
+  },
 };
 
 export default config;

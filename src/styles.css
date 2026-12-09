@@ -62,3 +62,47 @@ html:lang(zh-HK) .button{white-space:normal}
   html:lang(zh-HK) .page-footer>span:last-child{letter-spacing:0}
   html:lang(zh-HK) .coach-teaser .text-button{flex-wrap:wrap}
 }
+
+:root{
+  /* Prefer Capacitor's insets on Android and the browser's insets elsewhere. */
+  --inset-top:var(--safe-area-inset-top,env(safe-area-inset-top,0px));
+  --inset-right:var(--safe-area-inset-right,env(safe-area-inset-right,0px));
+  --inset-bottom:var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px));
+  --inset-left:var(--safe-area-inset-left,env(safe-area-inset-left,0px));
+}
+.app-shell{padding-inline:var(--inset-left) var(--inset-right)}
+.sidebar{
+  left:var(--inset-left);
+  top:var(--inset-top);
+  bottom:var(--inset-bottom);
+  overflow-y:auto;
+}
+.topbar{
+  --topbar-height:74px;
+  height:auto;
+  min-height:calc(var(--topbar-height) + var(--inset-top));
+  padding-top:var(--inset-top);
+}
+.page-content{padding-bottom:calc(20px + var(--inset-bottom))}
+dialog{
+  --dialog-height:90dvh;
+  inset:var(--inset-top) var(--inset-right) var(--inset-bottom) var(--inset-left);
+  max-width:calc(100% - var(--inset-left) - var(--inset-right) - 28px);
+  max-height:min(var(--dialog-height),calc(100dvh - var(--inset-top) - var(--inset-bottom) - 28px));
+}
+@media(max-width:850px){
+  .topbar{--topbar-height:65px}
+}
+@media(max-width:620px){
+  .topbar{--topbar-height:57px}
+  .mobile-settings{min-width:44px;min-height:44px;flex-shrink:0}
+  .page-content{padding-bottom:calc(90px + var(--inset-bottom))}
+  .page-heading{flex-wrap:wrap}
+  .page-heading>.button{min-height:44px}
+  .bottom-nav{
+    padding:9px calc(8px + var(--inset-right)) calc(9px + var(--inset-bottom)) calc(8px + var(--inset-left));
+  }
+  .bottom-nav button{font-size:11px;min-width:0;overflow-wrap:anywhere}
+  .setup-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+  dialog{--dialog-height:85dvh}
+}
