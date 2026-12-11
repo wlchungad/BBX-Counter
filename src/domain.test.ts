@@ -46,15 +46,8 @@ describe('setup statistics', () => {
     expect(stats?.matchups[0]).toMatchObject({ wins: 1, losses: 1, draws: 1 });
   });
 
-  it('requires five decisive results and strictly less than 50% to flag underperformance', () => {
-    expect(calculateStats(Array.from({ length: 4 }, () => battle('loss')))[0]?.underperforming).toBe(false);
-    expect(calculateStats([...Array.from({ length: 4 }, () => battle('loss')), battle('draw')])[0]?.underperforming).toBe(false);
-    expect(calculateStats([battle('win'), ...Array.from({ length: 4 }, () => battle('loss'))])[0]).toMatchObject({ underperforming: true, winRate: 0.2 });
-    expect(calculateStats([...Array.from({ length: 3 }, () => battle('win')), ...Array.from({ length: 3 }, () => battle('loss'))])[0]?.underperforming).toBe(false);
-  });
-
   it('returns no rate for draw-only setups and no stats for an empty journal', () => {
-    expect(calculateStats([battle('draw')])[0]).toMatchObject({ winRate: null, decisive: 0, underperforming: false });
+    expect(calculateStats([battle('draw')])[0]).toMatchObject({ winRate: null, decisive: 0 });
     expect(calculateStats([])).toEqual([]);
   });
 });

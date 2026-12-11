@@ -17,6 +17,9 @@ export const finishSchema = z.enum(['spin', 'over', 'extreme', 'burst']);
 export type Finish = z.infer<typeof finishSchema>;
 export const outcomeSchema = z.enum(['win', 'loss', 'draw']);
 export type Outcome = z.infer<typeof outcomeSchema>;
+export const playstyleSchema = z.enum(['attack', 'defence', 'stamina', 'balanced']);
+export type Playstyle = z.infer<typeof playstyleSchema>;
+const playstyleOverridesSchema = z.record(z.string(), playstyleSchema.or(z.literal('unclassified'))).optional();
 export const battleSchema = z.object({
   id: z.string().uuid(),
   date: z.string().datetime(),
@@ -50,6 +53,7 @@ export const storeSchema = z.object({
   battles: z.array(battleSchema).max(50000),
   products: z.array(productSchema).max(1000),
   parts: z.array(individualPartSchema).max(5000).default([]),
+  playstyleOverrides: playstyleOverridesSchema,
 }).superRefine((store, ctx) => {
   for (const [field, ids] of [
     ['battles', store.battles.map(b => b.id)],
@@ -68,7 +72,6 @@ export const bladeIdentity = (setup: Setup) => setup.cx
   : normalize(setup.blade);
 export const setupKey = (setup: Setup) => JSON.stringify([bladeIdentity(setup), normalize(setup.ratchet), normalize(setup.bit)]);
 export const setupLabel = (setup: Setup) => `${setup.blade} ${setup.ratchet} ${setup.bit}`;
-export const minimumCoachBattles = 5;
 const finishCounts = (): Record<Finish, number> => ({ spin: 0, over: 0, extreme: 0, burst: 0 });
 
 interface Matchup {
@@ -90,7 +93,6 @@ export interface SetupStats<TSetup = Setup> {
   draws: number;
   decisive: number;
   winRate: number | null;
-  underperforming: boolean;
   winFinishes: Record<Finish, number>;
   lossFinishes: Record<Finish, number>;
   pointsFor: number;
@@ -110,7 +112,7 @@ export function summarizeBattles<TSetup>(battles: readonly Battle[], groupBy: (m
     if (!stats) {
       stats = {
         key, setup, bladeProductIds: [], battles: 0, wins: 0, losses: 0, draws: 0, decisive: 0,
-        winRate: null, underperforming: false, winFinishes: finishCounts(), lossFinishes: finishCounts(),
+        winRate: null, winFinishes: finishCounts(), lossFinishes: finishCounts(),
         pointsFor: 0, pointsAgainst: 0, matchups: [],
       };
       groups.set(key, stats);
@@ -143,7 +145,6 @@ export function summarizeBattles<TSetup>(battles: readonly Battle[], groupBy: (m
     if (battle.finish && battle.outcome === 'loss') matchup.lossFinishes[battle.finish]++;
     stats.decisive = stats.wins + stats.losses;
     stats.winRate = stats.decisive ? stats.wins / stats.decisive : null;
-    stats.underperforming = stats.decisive >= minimumCoachBattles && stats.winRate !== null && stats.winRate < 0.5;
   }
   return [...groups.values()].sort((a, b) => b.battles - a.battles || a.key.localeCompare(b.key));
 }
@@ -158,7 +159,7 @@ export const starterProducts: Product[] = [
   { id: 'UX-02', name: 'Hells Hammer starter', setup: { blade: 'Hells Hammer', ratchet: '3-70', bit: 'H' }, owned: false, source },
   { id: 'UX-03', name: 'Wizard Rod booster', setup: { blade: 'Wizard Rod', ratchet: '5-70', bit: 'DB' }, owned: false, source },
 ];
-export const freshStore = (): Store => ({ version: 1, battles: [], products: [], parts: [] });
+export const freshStore = (): Store => ({ version: 1, battles: [], products: [], parts: [], playstyleOverrides: {} });
 export function removeDefaultProducts(store: Store): Store {
   return { ...store, products: store.products.filter(p => !starterProducts.some(seed =>
     !p.owned && p.id === seed.id && p.name === seed.name && p.source === seed.source

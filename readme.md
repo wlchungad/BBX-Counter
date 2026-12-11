@@ -11,7 +11,7 @@ Capacitor packages the application for Android smartphones.
 - **Decisive battle**: A battle with a win or a loss, not a draw.
 - **Win rate**: The number of wins divided by the number of decisive battles.
 - **Catalogue**: The list of product sets and their included parts.
-- **Prompt**: The instructions and data that the application sends to Gemini.
+- **Playstyle**: The attack, defence, stamina or balanced category assigned to a bit.
 
 ## Features
 
@@ -21,9 +21,8 @@ Capacitor packages the application for Android smartphones.
 - Record a spin, over, extreme or burst finish for a decisive battle.
 - Edit, delete, search and filter battle records.
 - See the win rate for each setup and the results of recent battles.
-- Compare win and loss finishes, opponent blades and tested setups for the same blade.
-- Ask Gemini for coaching or a one-part experiment when the results support one.
-- See the catalogue set that contains each suggested replacement part.
+- See local win rates by playstyle and by blade.
+- Adjust the playstyle assigned to each bit.
 - Add complete sets from a searchable list.
 - Add blades, ratchets or bits bought separately.
 - Export a JSON backup and restore data from a backup.
@@ -46,13 +45,11 @@ Traditional Chinese language settings use the Hong Kong translation.
 Unsupported language settings use English.
 
 Menus, forms, messages and dates use the selected language.
-Gemini requests ask for explanations in the same language.
 Blade labels use English or bilingual Chinese and English.
 For example, the English label is `[UX-20] Glory Valkyrie`.
 The Chinese label is `[UX-20] 榮耀女武神 (Glory Valkyrie)`.
 Saved part names, product numbers and battle records do not change.
 Custom names stay as entered.
-Language changes do not clear the current API key.
 Existing backups remain compatible.
 Backups do not contain the language setting.
 
@@ -209,129 +206,27 @@ The application shows draws separately.
 Draws do not change the win rate.
 A setup with only draws has no win rate.
 
-A setup has low performance when both conditions apply:
-
-- It has **at least 5 decisive battles**.
-- Its win rate is **less than 50%**.
-
-Gemini can review any setup with at least 5 decisive battles.
-At a win rate of 50% or more, it gives encouragement and general practice tips only.
-
 The top setup must have at least 5 decisive battles.
 The application compares eligible setups by win rate first.
 For equal win rates, it selects the setup with more decisive battles.
 
-### Finish points and matchup patterns
+### Performance summary
 
-The application includes these standard finish points in the data for Gemini:
+Open **Performance** to compare win rates by playstyle and by blade.
+The application calculates each summary from the battle records stored on the device.
 
-| Finish type | Points |
-| --- | --- |
-| Spin | 1 |
-| Over | 2 |
-| Extreme | 3 |
-| Burst | 2 |
+The playstyle for each battle comes from its selected bit.
+The application uses a built-in bit classification by default, based on the [Beyblade X Wiki bit categories](https://beybladexwiki.com/en/bits).
+You can change a classification in **Bit playstyle mapping**.
+The application saves those choices on the device and includes them in backups.
+Unknown bits are unclassified until you assign a playstyle.
+Unclassified battles are excluded from the playstyle summary and counted separately.
 
-Finish points **do not change the win-rate calculation**.
-Coach counts finishes for wins and losses separately.
-It looks for a matchup with at least 3 decisive battles, more losses than wins, and more than half of the selected setup's losses.
-It also needs at least 2 decisive battles against other blades, with at least as many wins as losses.
-If a setup below 50% meets these criteria, Coach suggests trying a different blade against that opponent before changing parts.
-This does not prove that the opponent blade is a counter or that a part caused a loss.
-The stadium, launch technique and opponent selection can also change the results.
-
-## Connect your personal Gemini API
-
-### Set up the connection
-
-1. Get a personal API key from [Google AI Studio](https://aistudio.google.com/apikey).
-2. Open **Settings & backups**.
-3. Enter your API key.
-4. If necessary, change the model ID.
-
-   The default model ID is `gemini-2.5-flash`.
-   Use an available model that supports structured JSON output.
-
-The Gemini application login is not an API key.
-A Gemini subscription does not provide the same access as the API.
-API billing and usage limits are separate.
-
-### Request part suggestions
-
-1. Record at least 5 decisive battles for one setup.
-2. Open **Combo coach**.
-3. Select a blade, then filter by ratchet and bit. Select **All ratchets** or **All bits** to include every recorded value for that field.
-4. Select **Analyse this setup**.
-
-For a non-CX blade, Coach compares other recorded ratchet and bit setups for that blade.
-It shows win rates and sample sizes. The best observed result is not a guarantee.
-Part experiments keep the blade fixed.
-If the filters include multiple builds, Coach reviews the combined results without suggesting part changes.
-In Coach, Hells Nether combines Normal Mode, Low Mode and older records without a mode.
-Battle history and regular setup statistics still keep the modes separate.
-
-### Protect your API key
-
-The application keeps the key **in memory only**.
-It does not save the key in Preferences, backups, source code or an environment file.
-The application clears the key when you close or reload it.
-
-**CAUTION:** A compromised device or an injected script can expose a key in the application.
-
-- Use a personal key with access restrictions.
-- Check your API usage.
-- Check your API billing.
-- If necessary, revoke the key.
-- Do not include a shared key in an APK that you distribute.
-
-A service for multiple users should use a backend that authenticates users.
-
-### Data sent to Google
-
-The application sends data only when you request an analysis.
-It sends the selected setup's statistics, opponent setups, same-blade comparisons and catalogue.
-The catalogue data includes ownership information and source URLs.
-It does not send individual battle IDs or timestamps.
-
-The application sends the API key in the `x-goog-api-key` header, not in a URL.
-Google processes the data under its API terms.
-Read those terms before you send personal battle data.
-
-The Android application uses Capacitor's native HTTP bridge.
-Each request has a 45-second timeout.
-The application shows errors for connection failures, usage limits, incomplete responses and invalid output.
-Development tests did not use personal credentials for live Gemini requests.
-
-### Prompt and output checks
-
-The [prompt template](docs/gemini-prompt-template.md) gives the instructions and output format.
-[src/gemini.ts](src/gemini.ts) contains the application instructions, input preparation and response checks.
-
-The application uses a fixed prompt version and calculated statistics.
-It sets the model temperature to 0.2.
-This setting helps to limit differences between responses.
-The same prompt can still produce different results.
-
-The application specifies a JSON schema and checks the response with Zod.
-Each suggested change must identify the part, replacement part and product set.
-This exact combination must be in the catalogue.
-
-The application rejects these suggestions:
-
-- Sets that are not in the catalogue.
-- Parts that are not in the catalogue.
-- Changes that keep the same part.
-- Repeated suggestions for the same part change.
-
-The prompt asks Gemini to suggest no more than three different changes.
-Each suggestion changes only one part.
-The confidence value can be only `low` or `moderate`.
-The prompt asks Gemini to prefer parts that you own.
-It also asks Gemini to explain uncertainty and give a controlled test procedure.
-Suggestions **do not guarantee better results**.
-
-Use **Copy prompt** to examine the input and schema or use the Gemini application manually.
-The tracker does not automatically import responses from the Gemini application.
+Both summaries use **wins / (wins + losses)**.
+Draws appear in the sample counts but do not change the win rate.
+A group with no decisive battles has no win rate.
+The Hells Nether Normal Mode, Low Mode and mode-unspecified records are grouped as **Hells Nether** in the blade summary.
+Other blade names are grouped as recorded; regional aliases are not merged.
 
 ## Blade catalogue
 
@@ -473,18 +368,6 @@ Old backups without individual parts remain valid.
 Use **Remove from collection** to remove an entry without deleting battle records.
 Resetting local data clears both the collection and battle records.
 
-### Coaching
-
-Gemini uses the reference catalogue together with your saved collection.
-It can recommend a compatible separately owned part as a single-part change.
-For such a part, it shows **Individual part** rather than inventing a source set.
-Owned flags identify only entries that you have added or marked as owned.
-For detailed CX setups, Gemini can suggest a single unit change instead of replacing the whole upper assembly.
-CX unit candidates come from the same blade format: standard CX or CX Expand.
-The coach does not suggest adding or removing an over blade.
-Older CX records without blade details and integrated setups can receive matchup and practice advice, but not automated part changes.
-Check physical fit and event rules before using any suggested combination.
-
 ## Local storage and backups
 
 ### Storage
@@ -529,9 +412,8 @@ It replaces the local records only after confirmation.
 
 ## Development notes
 
-Tests check setup grouping, draws, performance limits and finish point calculations.
-They also check invalid backups, storage failures and catalogue-based suggestions.
-API tests check the JSON request format, usage-limit errors, blocked responses and timeouts.
+Tests check setup grouping, draws, finish point calculations, playstyle summaries and saved bit classifications.
+They also check invalid backups and storage failures.
 
 The Capacitor CLI declares a dependency on `tar` 7.x.
 Published security advisories apply to that version range.

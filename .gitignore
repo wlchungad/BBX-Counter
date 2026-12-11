@@ -13,3 +13,8 @@ android/app/src/main/assets/capacitor.plugins.json
 java-21-openjdk-21.0.13.1.2/
 android-signing/
 *.bak
+catalogue.test.ts
+storage.test.ts
+i18n.test.ts
+domain.test.ts
+performance.test.ts

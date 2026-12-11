@@ -3,31 +3,30 @@ import { z } from 'zod';
 import {
   ArrowDownLeft, ArrowRight, ArrowUpRight, Check, ChevronRight, CircleHelp,
   Crosshair, Download, History, LayoutDashboard, LoaderCircle, Package, Pencil,
-  Plus, Settings, ShieldCheck, Sparkles, Swords, Target, Trash2, Trophy, Upload, X,
+  Plus, Settings, ShieldCheck, Swords, Target, Trash2, Trophy, Upload, X,
 } from 'lucide-react';
 import {
-  battleSchema, calculateStats, collectionPartTypes, finishLabels, finishes, freshStore, minimumCoachBattles, normalize, outcomeSchema,
-  partTypes, percentage, productSchema, setupKey, setupPart, setupSchema,
-  type Battle, type CxBlade, type Finish, type IndividualPart, type Outcome, type PartType, type Product, type Setup, type SetupStats, type Store,
+  battleSchema, calculateStats, collectionPartTypes, finishLabels, finishes, freshStore, normalize, outcomeSchema,
+  partTypes, percentage, productSchema, setupKey, setupSchema,
+  type Battle, type CxBlade, type Finish, type IndividualPart, type Outcome, type PartType, type Playstyle, type Product, type Setup, type SetupStats, type Store,
 } from './domain';
-import { buildPrompt, reportSchema, requestAdvice, SYSTEM_PROMPT, type Report } from './gemini';
-import { coachBattles, coachBladeKey, coachEvidence, coachPartOptions, concreteCoachSetup, holdsBladeFixed, summarizeCoachSelection } from './coach-evidence';
+import { resolvePlaystyle, summarizePerformance, type PlaystyleOverride, type PlaystyleOverrides } from './performance';
 import { loadStore, parseBackup, saveStore } from './storage';
 import { exportBackup } from './backup';
 import { useLanguage } from './Language';
 import { AppError, formatBattleDate, formatError, isLocale, localeNames, partLabels, type Message, type MessageKey } from './i18n';
 import {
   bladeName, bladeOptions, changePart, displayAssembly, displaySetup, findBlade, prepareSetup,
-  INTEGRATED_RATCHET, integratedRatchet, matchesBlade, optionLabel, setupSearchText, supportsCoaching, type BladeOption,
+  INTEGRATED_RATCHET, integratedRatchet, matchesBlade, optionLabel, setupSearchText, type BladeOption,
 } from './catalogue';
 import { addIndividualPart, addRetailSet, collectionCatalogue, collectionProductName, matchesRetail, partChoices, retailLabel, retailOptions } from './retail';
 import { stockCx } from './cx';
 
-type Tab = 'dashboard' | 'history' | 'coach' | 'collection' | 'settings';
+type Tab = 'dashboard' | 'history' | 'performance' | 'collection' | 'settings';
 const navigation = [
   { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
   { id: 'history', label: 'Battle log', icon: History },
-  { id: 'coach', label: 'Combo coach', icon: Sparkles },
+  { id: 'performance', label: 'Performance', icon: Target },
   { id: 'collection', label: 'My collection', icon: Package },
 ] as const;
 const cxAssemblyOrder = ['chip', 'overBlade', 'mainBlade', 'assistBlade'] as const satisfies readonly (keyof CxBlade)[];
@@ -184,127 +183,82 @@ function BattleRows({ battles, onEdit, onDelete }: { battles: Battle[]; onEdit: 
   </div>)}</div>;
 }
 
-function StatsCard({ stats, onCoach }: { stats: SetupStats; onCoach: () => void }) {
+function StatsCard({ stats }: { stats: SetupStats }) {
   const { t, locale } = useLanguage();
   return <div className="setup-card"><div className="setup-top"><div className="setup-avatar"><Crosshair size={23}/></div><div><strong>{displayAssembly(stats.setup, locale)}</strong><span>{stats.setup.ratchet === INTEGRATED_RATCHET ? t('Integrated ratchet') : stats.setup.ratchet} / {stats.setup.bit}</span>{stats.bladeProductIds.length > 0 && <span>{stats.bladeProductIds.join(', ')}</span>}</div><b>{percentage(stats.winRate)}</b></div>
     <div className="rate-track"><div style={{ width: `${(stats.winRate ?? 0) * 100}%` }}/></div>
     <div className="setup-meta"><span>{stats.wins} {t('W')} <i>/</i> {stats.losses} {t('L')} <i>/</i> {stats.draws} {t('D')}</span><span>{t('{count} decisive', { count: stats.decisive })}</span></div>
-    {stats.decisive >= minimumCoachBattles ? <button className="coach-link" onClick={onCoach}><Sparkles size={15}/>{t(stats.underperforming ? 'Room to improve' : 'Review with Coach')}<ChevronRight size={16}/></button> : <p className="sample-note">{t('{count} more decisive battles for assessment', { count: minimumCoachBattles - stats.decisive })}</p>}
   </div>;
 }
 
-function Coach({ battles, stats, products, parts, apiKey, model, initialKey, onSettings }: { battles: Battle[]; stats: SetupStats[]; products: Product[]; parts: IndividualPart[]; apiKey: string; model: string; initialKey: string; onSettings: () => void }) {
+const playstyleLabels: Record<Playstyle, MessageKey> = {
+  attack: 'Attack',
+  defence: 'Defence',
+  stamina: 'Stamina',
+  balanced: 'Balanced',
+};
+const playstyleChoices: PlaystyleOverride[] = ['attack', 'defence', 'stamina', 'balanced', 'unclassified'];
+
+function Performance({ battles, overrides, busy, onOverridesChange }: {
+  battles: Battle[];
+  overrides: PlaystyleOverrides;
+  busy: boolean;
+  onOverridesChange: (overrides: PlaystyleOverrides) => Promise<void>;
+}) {
   const { t, locale } = useLanguage();
-  const initial = stats.find(s => s.key === initialKey)?.setup;
-  const [blade, setBlade] = useState(() => initial ? coachBladeKey(initial) : '');
-  const [ratchet, setRatchet] = useState(() => initial ? normalize(initial.ratchet) : '');
-  const [bit, setBit] = useState(() => initial ? normalize(initial.bit) : '');
-  const [report, setReport] = useState<Report | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const [copyError, setCopyError] = useState<unknown>(null);
-  const [copied, setCopied] = useState(false);
-  const revision = useRef(0);
-  const journal = useMemo(() => coachBattles(battles), [battles]);
-  const recorded = useMemo(() => calculateStats(journal), [journal]);
-  const blades = useMemo(() => {
-    const groups = new Map<string, { setup: Setup; battles: Battle[] }>();
-    for (const battle of journal) {
-      const key = coachBladeKey(battle.mine);
-      const group = groups.get(key);
-      if (group) group.battles.push(battle);
-      else groups.set(key, { setup: battle.mine, battles: [battle] });
+  const summary = useMemo(() => summarizePerformance(battles, overrides), [battles, overrides]);
+  const bits = useMemo(() => [...new Map(battles.map(({ mine }) => [normalize(mine.bit), mine.bit])).values()]
+    .sort((a, b) => a.localeCompare(b)), [battles]);
+
+  function updateBit(bit: string, value: string) {
+    const key = normalize(bit);
+    const next = { ...overrides };
+    if (value === 'automatic') delete next[key];
+    else {
+      const choice = playstyleChoices.find(option => option === value);
+      if (!choice) return;
+      next[key] = choice;
     }
-    return groups;
-  }, [journal]);
-  const bladeKey = blade || blades.keys().next().value || '';
-  const bladeBattles = blades.get(bladeKey)?.battles;
-  const ratchets = coachPartOptions(bladeBattles ?? [], 'ratchet');
-  const bits = coachPartOptions((bladeBattles ?? []).filter(b => !ratchet || normalize(b.mine.ratchet) === ratchet), 'bit');
-  const selected = useMemo(() => bladeBattles && summarizeCoachSelection(bladeBattles, ratchet, bit), [bladeBattles, ratchet, bit]);
-  const concrete = selected && concreteCoachSetup(selected.setup);
-  const evidence = useMemo(() => selected ? coachEvidence(selected, recorded) : null, [selected, recorded]);
-  useEffect(() => {
-    revision.current++;
-    setReport(null); setError(null); setCopyError(null); setCopied(false);
-    return () => { revision.current++; };
-  }, [selected, recorded, products, parts, locale]);
-  async function analyze() {
-    if (!selected) return;
-    const requestRevision = revision.current;
-    setBusy(true); setError(null); setReport(null);
-    try {
-      const result = await requestAdvice(apiKey, model, selected, products, locale, parts, recorded);
-      if (revision.current === requestRevision) setReport(result);
-    }
-    catch (err) { if (revision.current === requestRevision) setError(err); }
-    finally { setBusy(false); }
+    void onOverridesChange(next);
   }
-  async function copyPrompt() {
-    if (!selected) return;
-    setCopyError(null);
-    try {
-      await navigator.clipboard.writeText(`${SYSTEM_PROMPT}\n\nINPUT DATA:\n${buildPrompt(selected, products, locale, parts, recorded)}\n\nOUTPUT SCHEMA:\n${JSON.stringify(z.toJSONSchema(reportSchema), null, 2)}`);
-      setCopied(true);
-    } catch (err) { setCopyError(err); }
+
+  function resultsTable<T extends { wins: number; losses: number; draws: number; decisive: number; winRate: number | null }>(
+    rows: T[],
+    getLabel: (row: T) => string,
+    id: string,
+  ) {
+    return <div className="table-scroll"><table className="performance-table" aria-labelledby={id}>
+      <thead><tr><th scope="col">{t('Category')}</th><th scope="col">{t('Win rate')}</th><th scope="col">{t('Wins')}</th><th scope="col">{t('Losses')}</th><th scope="col">{t('Draws')}</th><th scope="col">{t('Decisive battles')}</th></tr></thead>
+      <tbody>{rows.map((row, index) => <tr key={`${id}-${index}`}>
+        <th scope="row">{getLabel(row)}</th><td>{percentage(row.winRate)}</td><td>{row.wins}</td><td>{row.losses}</td><td>{row.draws}</td><td>{row.decisive}</td>
+      </tr>)}</tbody>
+    </table></div>;
   }
-  if (!stats.length) return <section className="panel"><Empty icon={<Sparkles/>} title={t('Your next combo starts with data')} text={t('Record battles first. Your coach will look for patterns, not guess at your setup.')}/></section>;
-  return <div className="coach-layout"><section className="panel coach-input"><div className="eyebrow"><Sparkles size={15}/>{t('PERSONAL GEMINI COACH')}</div><h2>{t('A small change.')}<br/>{t('A smarter setup.')}</h2><p className="muted">{t('Compare finishes and opponents before changing parts.')}</p>
-    <label>{t('blade')}<select value={bladeKey} disabled={busy} onChange={e => { setBlade(e.target.value); setRatchet(''); setBit(''); }}>
-      {[...blades].map(([key, { setup }]) => <option key={key} value={key}>{displayAssembly(setup, locale)}</option>)}
-    </select></label>
-    <label>{t('ratchet')}<select value={ratchet} disabled={busy} onChange={e => {
-      const next = e.target.value;
-      setRatchet(next);
-      if (bit && !bladeBattles?.some(b => (!next || normalize(b.mine.ratchet) === next) && normalize(b.mine.bit) === bit)) setBit('');
-    }}><option value="">{t('All ratchets')}</option>
-      {[...ratchets].map(([key, value]) => <option key={key} value={key}>{key === normalize(INTEGRATED_RATCHET) ? t('Integrated ratchet') : value}</option>)}
-    </select></label>
-    <label>{t('bit')}<select value={bit} disabled={busy} onChange={e => setBit(e.target.value)}><option value="">{t('All bits')}</option>
-      {[...bits].map(([key, value]) => <option key={key} value={key}>{value}</option>)}
-    </select></label>
-    {selected?.setup.blade === 'Hells Nether' && <p className="muted">{t('Hells Nether includes Normal Mode, Low Mode and older records without a mode.')}</p>}
-    {!selected && <p className="notice">{t('No battles match these filters.')}</p>}
-    {selected && evidence && <><div className="coach-metrics"><div><b>{percentage(selected.winRate)}</b><span>{t('Win rate')}</span></div><div><b>{selected.decisive}</b><span>{t('Decisive battles')}</span></div></div>
-      <h3 id="coach-finishes">{t('Finish breakdown')}</h3>
-      <table className="coach-finishes" aria-labelledby="coach-finishes"><thead><tr><th scope="col">{t('Finish')}</th><th scope="col">{t('Wins')}</th><th scope="col">{t('Losses')}</th></tr></thead>
-        <tbody>{finishes.map(f => <tr key={f}><th scope="row">{t(finishLabels[f])}</th><td>{selected.winFinishes[f]}</td><td>{selected.lossFinishes[f]}</td></tr>)}</tbody></table>
-      <h3>{t('Results by opponent blade')}</h3>
-      <ul className="coach-evidence">{evidence.opponentBlades.map(({ opponent, wins, losses, otherWins, otherLosses, considerAvoiding }) => <li key={JSON.stringify(opponent)}>
-        <strong>{displayAssembly(opponent, locale)}</strong><span>{t('{wins} W / {losses} L', { wins, losses })}</span>
-        {considerAvoiding && <p className="notice">{t('Consider a different blade against this opponent. Your record against other blades is {wins} W / {losses} L. This pattern does not prove a counter.', { wins: otherWins, losses: otherLosses })}</p>}
-      </li>)}</ul>
-      {holdsBladeFixed(selected) && <><h3>{t(concrete ? 'Other setups for this blade' : 'Recorded setups for this blade')}</h3>
-        {evidence.sameBladeSetups.length ? <ul className="coach-evidence">{evidence.sameBladeSetups.map(entry => <li key={entry.key}>
-          <strong>{entry.setup.ratchet === INTEGRATED_RATCHET ? t('Integrated ratchet') : entry.setup.ratchet} / {entry.setup.bit}</strong>
-          <span>{t('{rate} over {count} decisive battles', { rate: percentage(entry.winRate), count: entry.decisive })}</span>
-        </li>)}</ul> : <p className="muted">{t('Record another ratchet or bit setup with this blade to compare results.')}</p>}
-      </>}
-      {evidence.mode === 'insufficient_data' && <p className="notice"><CircleHelp size={18}/>{t('Coaching starts at 5 decisive battles. Draws do not count.')}</p>}
-      {evidence.mode === 'encouragement' && <p className="notice"><CircleHelp size={18}/>{t('At or above 50%, Coach gives encouragement and general practice tips instead of part changes.')}</p>}
-      {!concrete && <p className="notice"><CircleHelp size={18}/>{t('These filters include multiple setups. Select one ratchet and bit combination for part suggestions.')}</p>}
-      {evidence.mode === 'setup_analysis' && concrete && !supportsCoaching(concrete) && <p className="notice"><CircleHelp size={18}/>{t('This setup can receive analysis but not automated part changes.')}</p>}
-      <p className="privacy"><ShieldCheck size={16}/>{t('Analysis sends aggregate results, opponent setups, comparisons for the same blade, and your catalogue to Gemini. It does not send battle timestamps.')}</p>
-      {!apiKey && <button className="button secondary full" onClick={onSettings}><Settings size={17}/>{t('Connect your Gemini key')}</button>}
-      <button className="button primary full" disabled={busy || !apiKey || evidence.mode === 'insufficient_data'} onClick={() => void analyze()}>{busy ? <LoaderCircle className="spin" size={18}/> : <Sparkles size={18}/>} {t(busy ? 'Analysing your setup...' : 'Analyse this setup')}</button>
-      <button className="text-button" onClick={() => void copyPrompt()}>{t(copied ? 'Prompt copied' : 'Copy prompt to review or use manually')}</button>
-    </>}
-    {error !== null && <p className="error" role="alert">{formatError(error, locale)}</p>}
-    {copyError !== null && <p className="error" role="alert">{t('Could not copy the prompt.')} {formatError(copyError, locale)}</p>}
-  </section><section className="panel coach-output"><div className="section-heading"><h2>{t('Your recommendations')}</h2><span className="badge neutral">{t('AI-assisted')}</span></div>
-    {!report ? <Empty icon={<Target/>} title={t(busy ? 'Looking for the right adjustment' : 'Evidence before upgrades')} text={t('Coach reviews your finishes and matchups before suggesting a practice tip or a part change.')}/> : <>
-      <p className="report-summary">{report.summary}</p>
-      {report.recommendations.map((item, index) => {
-        const product = products.find(p => p.id === item.productId) ?? parts.find(p => p.id === item.productId)!;
-        return <article className="recommendation" key={`${item.part}-${item.replacement}`}><div className="eyebrow">{t('EXPERIMENT {number}', { number: String(index + 1).padStart(2, '0') })} <span>{t(item.confidence === 'low' ? 'low confidence' : 'moderate confidence')}</span></div>
-          <h3>{t('Replace {current} with {replacement}', { current: concrete ? setupPart(concrete, item.part) ?? '' : '', replacement: item.replacement })}</h3><p>{item.reason}</p>
-          <div className="product-reference"><Package size={19}/><div><strong>{'setup' in product ? product.setup.cx && !product.source ? t('Saved CX setup') : product.id : product.sourceProductId ?? t('Individual part')} / {product.name}</strong><span>{t(product.owned ? 'Already in your collection' : 'Not marked as owned')}</span></div>{product.source && <a href={product.source} target="_blank" rel="noreferrer" aria-label={t('Source for {id}', { id: product.id })}><ArrowUpRight size={19}/></a>}</div>
-          <p className="tradeoff"><strong>{t('Tradeoff & uncertainty:')}</strong> {item.tradeoff}</p><p className="test-plan"><strong>{t('Test it:')}</strong> {item.testPlan}</p>
-        </article>;
-      })}
-    </>}
-    <p className="footnote">{t('Recommendations are experiments, not guarantees. Launch technique, stadium and opponent mix also affect results.')}</p>
-  </section></div>;
+
+  return <div className="performance-layout">
+    <section className="panel">
+      <div className="section-heading"><div><h2 id="playstyle-summary">{t('Win rate by playstyle')}</h2><p className="muted">{t('Playstyle is inferred from the selected bit. Draws are excluded from the win-rate calculation.')}</p></div></div>
+      {resultsTable(summary.playstyles, row => t(playstyleLabels[row.playstyle]), 'playstyle-summary')}
+      {summary.unclassifiedBattles > 0 && <p className="footnote">{t('{count} battles use unclassified bits and are not included above.', { count: summary.unclassifiedBattles })}</p>}
+    </section>
+    <section className="panel">
+      <div className="section-heading"><div><h2 id="blade-summary">{t('Win rate by blade')}</h2><p className="muted">{t('Blades are grouped by their recorded name. Hells Nether modes are grouped together.')}</p></div></div>
+      {summary.blades.length ? resultsTable(summary.blades, row => bladeName(row.blade, locale), 'blade-summary') : <Empty icon={<Target/>} title={t('No performance data yet')} text={t('Record a battle to see win rates by playstyle and blade.')}/>}
+    </section>
+    <section className="panel">
+      <div className="section-heading"><div><h2>{t('Bit playstyle mapping')}</h2><p className="muted">{t('Change the automatic bit classification. Your choices are saved with this device and included in backups.')}</p></div></div>
+      {bits.length ? <div className="bit-mapping">{bits.map(bit => {
+        const key = normalize(bit);
+        const classification = Object.hasOwn(overrides, key) ? overrides[key] : undefined;
+        const defaultStyle = resolvePlaystyle(bit);
+        const selected = classification ?? 'automatic';
+        return <label key={key}>{bit}<select disabled={busy} value={selected} onChange={event => updateBit(bit, event.target.value)}>
+          <option value="automatic">{t('Automatic')} ({t(defaultStyle ? playstyleLabels[defaultStyle] : 'Unclassified')})</option>
+          {playstyleChoices.map(choice => <option key={choice} value={choice}>{t(choice === 'unclassified' ? 'Unclassified' : playstyleLabels[choice])}</option>)}
+        </select></label>;
+      })}</div> : <p className="muted">{t('Bit classifications will appear after you record battles.')}</p>}
+    </section>
+  </div>;
 }
 
 function Collection({ store, busy, onSave }: { store: Store; busy: boolean; onSave: (store: Store) => Promise<void> }) {
@@ -435,9 +389,6 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('dashboard');
   const [editor, setEditor] = useState<Battle | null | undefined>(undefined);
   const [confirm, setConfirm] = useState<{ title: MessageKey; text: Message; action: () => Promise<void> } | null>(null);
-  const [apiKey, setApiKey] = useState('');
-  const [model, setModel] = useState('gemini-2.5-flash');
-  const [coachKey, setCoachKey] = useState('');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const importInput = useRef<HTMLInputElement>(null);
@@ -449,6 +400,7 @@ export default function App() {
     return () => { active = false; };
   }, []);
   const stats = useMemo(() => calculateStats(store?.battles ?? []), [store]);
+  const playstyleOverrides = store?.playstyleOverrides ?? {};
   const catalogue = useMemo(() => collectionCatalogue(store ?? freshStore()), [store]);
   const battles = useMemo(() => [...(store?.battles ?? [])].reverse(), [store]);
   const wins = battles.filter(b => b.outcome === 'win').length;
@@ -465,7 +417,10 @@ export default function App() {
   async function safely(action: () => Promise<void>) {
     try { await action(); } catch (err) { setError(err); }
   }
-  function openCoach(key: string) { setCoachKey(key); setTab('coach'); }
+  async function savePlaystyleOverrides(next: PlaystyleOverrides) {
+    if (!store) throw new AppError('Local data is unavailable.');
+    await commit({ ...store, playstyleOverrides: next });
+  }
   function deleteBattle(battle: Battle) {
     setConfirm({ title: 'Delete this battle?', text: { key: '{mine} vs. {opponent}. Your setup statistics will update. This cannot be undone.', values: { mine: displaySetup(battle.mine, locale), opponent: displaySetup(battle.opponent, locale) } }, action: async () => {
       if (!store) throw new AppError('Local data is unavailable.');
@@ -481,13 +436,13 @@ export default function App() {
   const descriptions: Record<Tab, MessageKey> = {
     dashboard: 'A little data. A better battle.',
     history: 'Every battle tells you something.',
-    coach: 'Find the next move for your combo.',
+    performance: 'Understand what works for your battles.',
     collection: 'Build your personal parts catalogue.',
-    settings: 'Your data. Your Gemini. Your control.',
+    settings: 'Your data. Your control.',
   };
   return <div className="app-shell">
     <aside className="sidebar"><a className="brand" href="#" onClick={e => { e.preventDefault(); setTab('dashboard'); }}><div className="brand-mark"><Crosshair size={27}/></div><span>BBX<span className="brand-light">COUNTER</span><small>{t('THE BATTLE JOURNAL')}</small></span></a>
-      <div className="nav-label">{t('YOUR WORKSPACE')}</div><nav aria-label={t('Main navigation')}>{navigation.map(item => <button key={item.id} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)}><item.icon size={20}/><span>{t(item.label)}</span>{item.id === 'coach' && <span className="mini-tag">AI</span>}</button>)}</nav>
+      <div className="nav-label">{t('YOUR WORKSPACE')}</div><nav aria-label={t('Main navigation')}>{navigation.map(item => <button key={item.id} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)}><item.icon size={20}/><span>{t(item.label)}</span></button>)}</nav>
       <div className="sidebar-bottom"><div className="local-card"><ShieldCheck size={22}/><strong>{t('Made for your battles.')}</strong><p>{t('Saved on your device.')}<br/>{t('Ready for your next launch.')}</p><span><i/>{t('LOCAL-FIRST')}</span></div><button className={`settings-link ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}><Settings size={19}/>{t('Settings & backups')}</button><div className="sidebar-footer"><span className="avatar">BX</span><div><strong>{t('Beyblade X analyser')}</strong><small>{t('Personal workspace')}</small></div></div></div>
     </aside>
     <main><header className="topbar"><div><span className="breadcrumb">{t('Workspace')} <ChevronRight size={13}/></span><span>{t(tab === 'settings' ? 'Settings' : navigation.find(n => n.id === tab)!.label)}</span></div><button className="icon-button mobile-settings" aria-label={t('Settings')} onClick={() => setTab('settings')}><Settings size={21}/></button><span className="device-tag"><span/>{t('On-device storage')}</span></header>
@@ -499,16 +454,16 @@ export default function App() {
         <section className="hero"><div className="hero-copy"><span className="hero-tag"><i/>{t('YOUR NEXT WIN STARTS HERE')}</span><h2>{t('Know your combo.')}<br/><span>{t('Own the arena.')}</span></h2><p>{t('Track your battles, discover what works,')}<br className="desktop-break"/> {t('and give every launch a purpose.')}</p><button className="button lime" disabled={!store || busy} onClick={() => setEditor(null)}>{t('Log your next battle')} <ArrowRight size={17}/></button></div><BeyIllustration/><span className="hero-caption">{t('TRACK. LEARN. EVOLVE.')}</span></section>
         <div className="metrics-grid"><div className="metric"><div className="metric-label">{t('Total battles')} <Swords size={19}/></div><b>{battles.length}</b><span>{t('Your journey so far')}</span></div><div className="metric"><div className="metric-label">{t('Overall win rate')} <Trophy size={19}/></div><b>{percentage(overallRate)}</b><span><strong>{t('{count} wins', { count: wins })}</strong> {t('in {count} decisive battles', { count: wins + losses })}</span></div><div className="metric"><div className="metric-label">{t('Setups tested')} <Crosshair size={19}/></div><b>{stats.length}</b><span>{t('Blade + ratchet + bit')}</span></div><div className="metric"><div className="metric-label">{t('Top setup')} <Target size={19}/></div><b className="top-setup">{best ? bladeName(best.setup.blade, locale) : t('Not enough data')}</b><span>{best ? `${best.setup.ratchet === INTEGRATED_RATCHET ? t('Integrated ratchet') : best.setup.ratchet} / ${best.setup.bit} / ${t('{rate} wins', { rate: percentage(best.winRate) })}` : t('Requires 5 decisive battles')}</span></div></div>
         <div className="dashboard-grid"><section className="panel"><div className="section-heading"><div><h2>{t('Setup performance')}</h2><p className="muted">{t('Find your most reliable combination.')}</p></div><span className="badge neutral">{t('{count} setups', { count: stats.length })}</span></div>
-          {stats.length ? <div className="setups-list">{stats.slice(0, 3).map(s => <StatsCard stats={s} key={s.key} onCoach={() => openCoach(s.key)}/>)}</div> : <Empty icon={<Crosshair/>} title={t('Meet your first winning combo')} text={t("Record a battle to see each setup's win rate and finish patterns.")} action={<button className="text-button" disabled={!store} onClick={() => setEditor(null)}>{t('Record your first battle')} <ArrowRight size={15}/></button>}/>}
+          {stats.length ? <div className="setups-list">{stats.slice(0, 3).map(s => <StatsCard stats={s} key={s.key}/>)}</div> : <Empty icon={<Crosshair/>} title={t('Meet your first winning combo')} text={t("Record a battle to see each setup's win rate and finish patterns.")} action={<button className="text-button" disabled={!store} onClick={() => setEditor(null)}>{t('Record your first battle')} <ArrowRight size={15}/></button>}/>}
           {stats.length > 3 && <button className="text-button" onClick={() => setTab('history')}>{t('View all setups')} <ArrowRight size={15}/></button>}
           <p className="footnote">{t('Win rate = wins / (wins + losses). Draws are excluded.')}</p>
         </section><div className="dashboard-right"><section className="panel form-panel"><div className="section-heading"><h2>{t('Recent form')}</h2><span className="muted">{t('Last 10 battles')}</span></div>{recent.length ? <><div className="form-chart">{recent.map((b, i) => <div key={b.id} className={`form-bar ${b.outcome}`}><span>{t(b.outcome === 'win' ? 'W' : b.outcome === 'loss' ? 'L' : 'D')}</span><i/><small>{i + 1}</small></div>)}</div><p className="chart-legend"><i className="win-dot"/>{t('Win')} <i className="loss-dot"/>{t('Loss')} <i className="draw-dot"/>{t('Draw')}</p></> : <Empty icon={<History/>} title={t('A fresh starting line')} text={t('Your last 10 battle outcomes will appear here.')}/>}</section>
-          <section className="coach-teaser"><span className="teaser-icon"><Sparkles size={23}/></span><span className="eyebrow">{t('A SECOND OPINION')}</span><h2>{t('Give your combo')}<br/>{t('a little direction.')}</h2><p>{t('Personal Gemini coaching, grounded in your results and your parts.')}</p><button className="text-button" onClick={() => setTab('coach')}>{t('Explore combo coach')} <ArrowRight size={17}/></button></section>
+          <section className="coach-teaser"><span className="teaser-icon"><Target size={23}/></span><span className="eyebrow">{t('PERFORMANCE SUMMARY')}</span><h2>{t('Find your patterns.')}</h2><p>{t('Review local win rates by playstyle and blade.')}</p><button className="text-button" onClick={() => setTab('performance')}>{t('View performance')} <ArrowRight size={17}/></button></section>
         </div></div>
         <section className="panel recent-panel"><div className="section-heading"><div><h2>{t('Recent battles')}</h2><p className="muted">{t('The story behind your stats.')}</p></div><button className="text-button" onClick={() => setTab('history')}>{t('View battle log')} <ArrowRight size={16}/></button></div>{battles.length ? <BattleRows battles={battles.slice(0, 4)} onEdit={setEditor} onDelete={deleteBattle}/> : <div className="quiet-empty"><Swords size={20}/><span>{t('No battles yet. Your arena is waiting.')}</span></div>}</section>
       </>}
-      {tab === 'history' && <><section className="panel"><div className="section-heading"><h2>{t('All setup statistics')}</h2><span className="badge neutral">{t('{count} setups', { count: stats.length })}</span></div>{stats.length ? <div className="all-setups">{stats.map(s => <StatsCard key={s.key} stats={s} onCoach={() => openCoach(s.key)}/>)}</div> : <Empty icon={<Target/>} title={t('No setups tested yet')} text={t('Start recording battles to compare your combinations.')}/>}</section><section className="panel"><div className="section-heading"><h2>{t('Battle history')}</h2><span className="muted">{t('{count} records', { count: visibleBattles.length })}</span></div><div className="filters"><input aria-label={t('Search battle setups')} placeholder={t("Search my or opponent's setup...")} value={search} onChange={e => setSearch(e.target.value)}/><select aria-label={t('Filter result')} value={filter} onChange={e => setFilter(e.target.value)}><option value="all">{t('All results')}</option><option value="win">{t('Wins')}</option><option value="loss">{t('Losses')}</option><option value="draw">{t('Draws')}</option></select></div>{visibleBattles.length ? <BattleRows battles={visibleBattles} onEdit={setEditor} onDelete={deleteBattle}/> : <Empty icon={<History/>} title={t('No battles to show')} text={t(battles.length ? 'Try a different search or result filter.' : 'Record your first battle to begin your journal.')}/>}</section></>}
-      {tab === 'coach' && <Coach battles={battles} stats={stats} products={catalogue.products} parts={catalogue.parts} apiKey={apiKey} model={model} initialKey={coachKey} onSettings={() => setTab('settings')}/>}
+      {tab === 'history' && <><section className="panel"><div className="section-heading"><h2>{t('All setup statistics')}</h2><span className="badge neutral">{t('{count} setups', { count: stats.length })}</span></div>{stats.length ? <div className="all-setups">{stats.map(s => <StatsCard key={s.key} stats={s}/>)}</div> : <Empty icon={<Target/>} title={t('No setups tested yet')} text={t('Start recording battles to compare your combinations.')}/>}</section><section className="panel"><div className="section-heading"><h2>{t('Battle history')}</h2><span className="muted">{t('{count} records', { count: visibleBattles.length })}</span></div><div className="filters"><input aria-label={t('Search battle setups')} placeholder={t("Search my or opponent's setup...")} value={search} onChange={e => setSearch(e.target.value)}/><select aria-label={t('Filter result')} value={filter} onChange={e => setFilter(e.target.value)}><option value="all">{t('All results')}</option><option value="win">{t('Wins')}</option><option value="loss">{t('Losses')}</option><option value="draw">{t('Draws')}</option></select></div>{visibleBattles.length ? <BattleRows battles={visibleBattles} onEdit={setEditor} onDelete={deleteBattle}/> : <Empty icon={<History/>} title={t('No battles to show')} text={t(battles.length ? 'Try a different search or result filter.' : 'Record your first battle to begin your journal.')}/>}</section></>}
+      {tab === 'performance' && store && <Performance battles={store.battles} overrides={playstyleOverrides} busy={busy} onOverridesChange={next => safely(() => savePlaystyleOverrides(next))}/>}
       {tab === 'collection' && store && <Collection store={store} busy={busy} onSave={commit}/>}
       {tab === 'settings' && <div className="settings-grid">
         <section className="panel language-panel"><h2>{t('Language')}</h2><p className="muted">{t('Choose English or Traditional Chinese (Hong Kong). This device remembers your choice.')}</p>
@@ -518,16 +473,15 @@ export default function App() {
             setError(null);
             void safely(() => changeLanguage(next));
           }}><option value="en">{localeNames.en}</option><option value="zh-HK">{localeNames['zh-HK']}</option></select></label>
-          <p className="footnote">{t('Blade labels change language; saved part names and product numbers stay unchanged. New Gemini replies use the selected language.')}</p>
+          <p className="footnote">{t('Blade labels change language; saved part names and product numbers stay unchanged.')}</p>
         </section>
-        <section className="panel"><div className="eyebrow"><Sparkles size={15}/>{t('PERSONAL GEMINI')}</div><h2>{t('Connect your own coach')}</h2><p className="muted">{t('Use a Google AI Studio API key, not your Gemini app login. API access and billing are separate from a Gemini subscription.')}</p><label>{t('Gemini API key')}<input type="password" autoComplete="off" spellCheck={false} value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder={t('Enter your personal API key')}/></label><label>{t('Model ID')}<input value={model} onChange={e => setModel(e.target.value)} placeholder="gemini-2.5-flash"/></label><p className="notice"><ShieldCheck size={18}/>{t('Your key lives in memory only and clears when the app reloads or closes. Use a restricted personal key; it is not secure against a compromised device or injected script.')}</p><button className="button secondary" onClick={() => { setApiKey(''); setNotice('Gemini key cleared from this session.'); }}>{t('Clear key')}</button><a className="source-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">{t('Get a key in Google AI Studio')} <ArrowUpRight size={15}/></a><p className="footnote">{t('Requests use a fixed prompt, temperature 0.2 and validated JSON output. AI results can still vary. Changing the model may affect availability, cost and consistency.')}</p></section>
-        <section className="panel"><div className="eyebrow"><ShieldCheck size={15}/>{t('LOCAL DATA')}</div><h2>{t('Keep your journal safe')}</h2><p className="muted">{t('Battles and catalogue entries stay on this device. Export a backup before reinstalling, clearing browser storage, or moving to a new phone.')}</p><div className="backup-summary"><span>{t('{count} battles', { count: store?.battles.length ?? '--' })}</span><span>{t('{count} setups', { count: store?.products.length ?? '--' })}</span><span>{t('{count} individual parts', { count: store?.parts.length ?? '--' })}</span></div><div className="backup-actions"><button className="button secondary" disabled={!store || busy} onClick={() => void safely(async () => { if (store) await exportBackup(store, locale); })}><Download size={18}/>{t('Export backup')}</button><button className="button secondary" disabled={busy} onClick={() => importInput.current?.click()}><Upload size={18}/>{t('Restore backup')}</button></div><input ref={importInput} className="visually-hidden" type="file" accept=".json,application/json" aria-label={t('Import backup file')} onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void safely(() => importFile(file)); }}/><p className="footnote">{t('Backups contain your battles and catalogue, never your Gemini key. Restore replaces all local records after confirmation.')}</p><hr/><button className="danger-button" disabled={busy} onClick={() => setConfirm({ title: 'Reset all local data?', text: { key: 'This deletes your battles, sets and individual parts. Your collection will be empty. Export a backup first. This cannot be undone.' }, action: async () => { await commit(freshStore()); setNotice('Local data reset. Your collection is empty.'); } })}><Trash2 size={17}/>{t('Reset local data')}</button></section>
-        <section className="panel methodology"><h2>{t('How your stats work')}</h2><p>{t('Each record represents one battle, not a multi-point match. Standard finish points are spin 1, over 2, burst 2 and extreme 3. Points do not weight the win rate.')}</p><p>{t('A setup is the full blade + ratchet + bit combination. Case and extra whitespace are normalised, but regional aliases are not. Draws have no finish and are excluded from the win-rate denominator.')}</p><p>{t('Each distinct combination of CX blade units has its own statistics. Older CX records without details stay separate.')}</p><p>{t('Underperforming setups have at least 5 wins/losses and fewer than 50% wins. Finish patterns describe how you lost; they cannot establish that a particular part caused a loss.')}</p></section></div>}
+        <section className="panel"><div className="eyebrow"><ShieldCheck size={15}/>{t('LOCAL DATA')}</div><h2>{t('Keep your journal safe')}</h2><p className="muted">{t('Battles and catalogue entries stay on this device. Export a backup before reinstalling, clearing browser storage, or moving to a new phone.')}</p><div className="backup-summary"><span>{t('{count} battles', { count: store?.battles.length ?? '--' })}</span><span>{t('{count} setups', { count: store?.products.length ?? '--' })}</span><span>{t('{count} individual parts', { count: store?.parts.length ?? '--' })}</span></div><div className="backup-actions"><button className="button secondary" disabled={!store || busy} onClick={() => void safely(async () => { if (store) await exportBackup(store, locale); })}><Download size={18}/>{t('Export backup')}</button><button className="button secondary" disabled={busy} onClick={() => importInput.current?.click()}><Upload size={18}/>{t('Restore backup')}</button></div><input ref={importInput} className="visually-hidden" type="file" accept=".json,application/json" aria-label={t('Import backup file')} onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void safely(() => importFile(file)); }}/><p className="footnote">{t('Backups contain your battles and catalogue. Restore replaces all local records after confirmation.')}</p><hr/><button className="danger-button" disabled={busy} onClick={() => setConfirm({ title: 'Reset all local data?', text: { key: 'This deletes your battles, sets and individual parts. Your collection will be empty. Export a backup first. This cannot be undone.' }, action: async () => { await commit(freshStore()); setNotice('Local data reset. Your collection is empty.'); } })}><Trash2 size={17}/>{t('Reset local data')}</button></section>
+        <section className="panel methodology"><h2>{t('How your stats work')}</h2><p>{t('Each record represents one battle, not a multi-point match. Standard finish points are spin 1, over 2, burst 2 and extreme 3. Points do not weight the win rate.')}</p><p>{t('A setup is the full blade + ratchet + bit combination. Case and extra whitespace are normalised, but regional aliases are not. Draws have no finish and are excluded from the win-rate denominator.')}</p><p>{t('Each distinct combination of CX blade units has its own statistics. Older CX records without details stay separate.')}</p><p>{t('Recorded results show performance patterns. They do not prove that a specific part caused a result.')}</p></section></div>}
       </>}
       <footer className="page-footer"><Crosshair size={14}/><span>{t('Built for the next launch.')}</span><span>{t('BBX COUNTER / PERSONAL JOURNAL')}</span></footer>
       </div>
     </main>
-    <nav className="bottom-nav" aria-label={t('Mobile navigation')}>{navigation.map(item => <button key={item.id} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)}><item.icon size={21}/><span>{t(item.id === 'collection' ? 'Collection' : item.id === 'coach' ? 'Coach' : item.label)}</span></button>)}</nav>
+    <nav className="bottom-nav" aria-label={t('Mobile navigation')}>{navigation.map(item => <button key={item.id} className={tab === item.id ? 'active' : ''} onClick={() => setTab(item.id)}><item.icon size={21}/><span>{t(item.id === 'collection' ? 'Collection' : item.label)}</span></button>)}</nav>
     {editor !== undefined && store && <BattleEditor initial={editor} products={catalogue.products} parts={catalogue.parts} busy={busy} onClose={() => setEditor(undefined)} onSave={async battle => { await commit({ ...store, battles: editor ? store.battles.map(b => b.id === battle.id ? battle : b) : [...store.battles, battle] }); setEditor(undefined); setNotice('Battle saved. Your setup statistics are up to date.'); }}/>}
     {confirm && <Dialog title={t(confirm.title)} onClose={() => { if (!busy) setConfirm(null); }}><p>{t(confirm.text.key, confirm.text.values)}</p><div className="dialog-actions"><button className="button secondary" disabled={busy} onClick={() => setConfirm(null)}>{t('Cancel')}</button><button className="button danger" disabled={busy} onClick={() => void safely(async () => { await confirm.action(); setConfirm(null); })}>{t(busy ? 'Saving...' : 'Confirm')}</button></div></Dialog>}
   </div>;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   bladeLabel, bladeOptions, blades, changePart, displaySetup, INTEGRATED_RATCHET,
-  matchesBlade, optionLabel, prepareSetup, supportsCoaching,
+  matchesBlade, optionLabel, prepareSetup,
 } from './catalogue';
 import { calculateStats, freshStore, setupKey, starterProducts, type Battle, type Setup } from './domain';
 import { parseBackup } from './storage';
@@ -68,7 +68,7 @@ describe('released blade catalogue', () => {
     ] };
     const restored = parseBackup(JSON.stringify(store));
     expect(restored).toEqual(store);
-    expect(restored.battles.every(b => b.mine.ratchet === INTEGRATED_RATCHET && !supportsCoaching(b.mine))).toBe(true);
+    expect(restored.battles.every(b => b.mine.ratchet === INTEGRATED_RATCHET)).toBe(true);
     const stats = calculateStats(restored.battles);
     expect(stats).toHaveLength(3);
     expect(stats.find(s => s.setup.blade === 'Hells Nether (Normal Mode)')?.winRate).toBe(1);
@@ -114,8 +114,5 @@ describe('released blade catalogue', () => {
     expect(changePart(mine, 'bit', 'Tr').ratchet).toBe(INTEGRATED_RATCHET);
     expect(changePart(changePart(mine, 'bit', 'Op'), 'bit', 'B').ratchet).toBe('');
     expect(() => prepareSetup({ ...glory, bit: 'Tr' })).toThrow('ratchet-integrated bit');
-    expect(supportsCoaching(glory)).toBe(false);
-    expect(supportsCoaching({ ...mine, blade: 'Phoenix Force WH' })).toBe(false);
-    expect(supportsCoaching(mine)).toBe(true);
   });
 });

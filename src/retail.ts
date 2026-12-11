@@ -108,7 +108,7 @@ export function collectionCatalogue(store: Store): { products: Product[]; parts:
     products.set(key, cx ? { ...product, setup: { ...product.setup, cx } } : product);
   }
   for (const part of store.parts) parts.set(normalize(part.id), part);
-  // Product IDs and individual-part IDs share the coach's reference namespace.
+  // Product IDs and individual-part IDs share the reference catalogue namespace.
   for (const product of store.products) parts.delete(normalize(product.id));
   for (const part of store.parts) products.delete(normalize(part.id));
   return { products: [...products.values()], parts: [...parts.values()] };

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupSchema } from './domain';
-import { AppError, detectLocale, formatBattleDate, formatError, isMessageKey, translate, zhHK } from './i18n';
+import { detectLocale, formatBattleDate, formatError, isMessageKey, translate, zhHK } from './i18n';
 import { loadLanguage, saveLanguage } from './Language';
 
 const preferences = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn() }));
@@ -43,16 +43,13 @@ describe('translated messages', () => {
       expect(placeholders(translated), key).toEqual(placeholders(key));
       expect(translated.trim(), key).not.toBe('');
     }
-    expect(translate('zh-HK', 'Replace {current} with {replacement}', { current: 'F', replacement: 'B' })).toBe('將 F 換成 B');
+    expect(translate('zh-HK', 'vs. {setup}', { setup: 'F' })).toBe('對手：F');
     expect(translate('en', 'vs. {setup}', { setup: '{user text}' })).toBe('vs. {user text}');
     expect(() => translate('zh-HK', '{count} battles')).toThrow('Missing translation value');
     expect(isMessageKey('__proto__')).toBe(false);
   });
 
-  it('localizes errors at display time while retaining HTTP codes and invalid field information', () => {
-    const error = new AppError('Gemini request failed ({status}). Quota exhausted; check billing or retry later.', { status: 429 });
-    expect(formatError(error, 'en')).toContain('Quota exhausted');
-    expect(formatError(error, 'zh-HK')).toContain('（429）。配額已用盡');
+  it('localizes invalid backup and field-validation errors at display time', () => {
     const invalid = setupSchema.safeParse({ blade: ' ', ratchet: '3-60', bit: 'F' });
     expect(invalid.success).toBe(false);
     if (!invalid.success) {

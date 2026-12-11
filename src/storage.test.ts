@@ -8,7 +8,7 @@ beforeEach(() => { vi.resetAllMocks(); });
 
 describe('local persistence', () => {
   it('starts empty and removes only untouched unowned defaults from old saves and backups', async () => {
-    expect(freshStore()).toEqual({ version: 1, battles: [], products: [], parts: [] });
+    expect(freshStore()).toEqual({ version: 1, battles: [], products: [], parts: [], playstyleOverrides: {} });
     const products = starterProducts.map((p, index) => ({ ...p, owned: index === 0, name: index === 1 ? 'My edited set' : p.name }));
     const custom = { ...products[0]!, id: 'CUSTOM', owned: false };
     const old = JSON.stringify({ version: 1, battles: [], products: [...products, custom] });

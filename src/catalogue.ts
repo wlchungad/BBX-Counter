@@ -150,9 +150,6 @@ export const INTEGRATED_RATCHET = 'Integrated';
 export const hasIntegratedBlade = (name: string) => findBlade(name)?.system === 'integrated';
 export const hasIntegratedBit = (name: string) => ['tr', 'op'].includes(normalize(name));
 export const integratedRatchet = (setup: Setup) => hasIntegratedBlade(setup.blade) || hasIntegratedBit(setup.bit);
-export const supportsCoaching = (setup: Setup) => (Boolean(setup.cx) || findBlade(setup.blade)?.system !== 'cx')
-  && !integratedRatchet(setup) && normalize(setup.ratchet) !== normalize(INTEGRATED_RATCHET);
-
 export function changePart(setup: Setup, part: 'blade' | 'ratchet' | 'bit', value: string, productId?: string): Setup {
   const next = { ...setup, [part]: value };
   if (part === 'blade') {

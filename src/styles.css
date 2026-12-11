@@ -63,6 +63,22 @@ html:lang(zh-HK) .button{white-space:normal}
   html:lang(zh-HK) .coach-teaser .text-button{flex-wrap:wrap}
 }
 
+.coach-input textarea{
+  display:block;
+  width:100%;
+  min-height:180px;
+  resize:vertical;
+  margin-top:7px;
+  padding:10px 12px;
+  border:1px solid #dfe6d7;
+  border-radius:6px;
+  background:#fff;
+  color:#334b35;
+  font:inherit;
+  font-size:13px;
+}
+.coach-input textarea::placeholder{color:#adb5a3}
+
 :root{
   /* Prefer Capacitor's insets on Android and the browser's insets elsewhere. */
   --inset-top:var(--safe-area-inset-top,env(safe-area-inset-top,0px));
@@ -106,3 +122,12 @@ dialog{
   .setup-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
   dialog{--dialog-height:85dvh}
 }
+.performance-layout{display:grid;gap:18px}
+.table-scroll{width:100%;overflow-x:auto}
+.performance-table{width:100%;min-width:570px;border-collapse:collapse;font-size:12px}
+.performance-table th,.performance-table td{padding:10px 8px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap}
+.performance-table th:first-child,.performance-table td:first-child{text-align:left}
+.performance-table tbody th{font-weight:600}
+.bit-mapping{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:4px 14px}
+.bit-mapping label{min-width:0;margin:0;padding:8px 0}
+.bit-mapping select{width:100%;margin-top:5px}
